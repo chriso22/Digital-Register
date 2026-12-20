@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="Digital Register" />
   <meta name="theme-color" content="#005057" />
-  <meta name="dr-app-version" content="5c929b0f" />
+  <meta name="dr-app-version" content="5dd7877a" />
   <title>Digital Register</title>
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
@@ -957,7 +957,8 @@
     .modal input[type="password"],
     .modal input[type="text"],
     .modal input[type="tel"],
-    .modal input[type="number"] {
+    .modal input[type="number"],
+    .modal input.money {
       width: 100%;
       font: inherit;
       font-size: 1.05rem;
@@ -973,7 +974,8 @@
       letter-spacing: 0.08em;
     }
 
-    .modal input[type="number"] {
+    .modal input[type="number"],
+    .modal input.money {
       font-family: "IBM Plex Mono", ui-monospace, monospace;
       font-variant-numeric: tabular-nums;
     }
@@ -1188,9 +1190,8 @@
         <input
           id="beginning-balance"
           class="money"
-          type="number"
+          type="text"
           inputmode="decimal"
-          step="0.01"
           placeholder="0.00"
           autocomplete="off"
         />
@@ -1199,7 +1200,7 @@
       <p class="hint">
         Edits save in this browser and in the page URL hash. New lines start with code dc (debit card). A check number or any other note still works. Backups are password-encrypted on your device before download. An optional PIN can lock the screen on this phone—it is a local barrier, not server-side security. Re-opening an older share link will not wipe a newer register already on this device. Each entry notes who added it. Sub-registers are budgeting envelopes: allocating posts a payment on the main register; clearing returns any leftover.
       </p>
-      <p class="app-version">Version <span data-app-version>5c929b0f</span></p>
+      <p class="app-version">Version <span data-app-version>5dd7877a</span></p>
     </section>
   </div>
 
@@ -1218,7 +1219,7 @@
       />
       <p class="lock-error" id="lock-error" aria-live="polite"></p>
       <button type="button" class="btn-primary" id="lock-unlock">Unlock</button>
-      <p class="app-version">Version <span data-app-version>5c929b0f</span></p>
+      <p class="app-version">Version <span data-app-version>5dd7877a</span></p>
     </div>
   </div>
 
@@ -1259,10 +1260,8 @@
         <input
           id="budget-amount-input"
           class="money"
-          type="number"
+          type="text"
           inputmode="decimal"
-          step="0.01"
-          min="0"
           placeholder="0.00"
           autocomplete="off"
         />
@@ -1392,12 +1391,118 @@
       };
     })(typeof window !== "undefined" ? window : globalThis);
   </script>
+  <script id="register-money">
+    (function (root) {
+      function digitsOnly(value) {
+        return String(value == null ? "" : value).replace(/\D/g, "");
+      }
+
+      function significantDigits(digits) {
+        var raw = digitsOnly(digits);
+        if (!raw) return "";
+        return raw.replace(/^0+/, "") || "0";
+      }
+
+      // Last two digits are always cents: 1 -> 0.01, 12 -> 0.12, 123 -> 1.23.
+      function formatAmountDigits(digits) {
+        var significant = significantDigits(digits);
+        if (!significant) return "";
+        var padded = significant.padStart(3, "0");
+        var whole = padded.slice(0, -2).replace(/^0+(?=\d)/, "") || "0";
+        return whole + "." + padded.slice(-2);
+      }
+
+      function formatAmountValue(n, allowNegative) {
+        var amount = Number(n);
+        if (!Number.isFinite(amount) || amount === 0) return "";
+        var negative = allowNegative && amount < 0;
+        return (negative ? "-" : "") + Math.abs(amount).toFixed(2);
+      }
+
+      function amountFromDigits(digits, negative) {
+        var formatted = formatAmountDigits(digits);
+        if (!formatted) return 0;
+        var amount = Number(formatted);
+        return negative ? -amount : amount;
+      }
+
+      function looksLikeDollarAmount(raw) {
+        return /^(-)?\$?\s*\d+\.\d{1,2}$/.test(String(raw == null ? "" : raw).trim());
+      }
+
+      function digitsFromDollarAmount(raw) {
+        var match = String(raw == null ? "" : raw).trim().match(/^(-)?\$?\s*(\d+)\.(\d{1,2})$/);
+        if (!match) return "";
+        return significantDigits(match[2] + (match[3] + "0").slice(0, 2));
+      }
+
+      // previousDigits is the significant digit buffer from the last accepted value.
+      // deleting drops one typed digit when the browser only removed the decimal.
+      // pasted dollar amounts such as 12.5 become 12.50 instead of a digit stream.
+      function nextAmountState(previousDigits, rawValue, deleting, allowNegative, pasted) {
+        var text = String(rawValue == null ? "" : rawValue);
+        var previous = significantDigits(previousDigits);
+        var previousDisplay = formatAmountDigits(previous);
+        var negative = !!(allowNegative && text.indexOf("-") !== -1);
+        var digits;
+        var rawDigits = digitsOnly(text);
+
+        if (pasted && looksLikeDollarAmount(text)) {
+          digits = digitsFromDollarAmount(text);
+          negative = !!(allowNegative && text.trim().charAt(0) === "-");
+        } else if (deleting) {
+          var incoming = significantDigits(text);
+          if (!rawDigits) {
+            digits = "";
+            negative = !!(allowNegative && text.indexOf("-") !== -1 && !previous);
+          } else if (previous === "0" && incoming === "0") {
+            digits = "";
+          } else if (incoming.length < previous.length) {
+            digits = incoming;
+          } else {
+            digits = previous.slice(0, -1);
+          }
+        } else if (
+          previous &&
+          previousDisplay &&
+          text.length < previousDisplay.length + (negative ? 1 : 0) &&
+          rawDigits.replace(/0/g, "") === ""
+        ) {
+          // Backspace from 0.00 can leave 0.0 when beforeinput is missing.
+          digits = "";
+        } else {
+          digits = rawDigits;
+        }
+
+        digits = significantDigits(digits);
+        var display = formatAmountDigits(digits);
+        if (!display && negative) display = "-";
+        else if (display && negative) display = "-" + display;
+        return {
+          digits: digits,
+          negative: negative && !!display,
+          display: display,
+          amount: amountFromDigits(digits, negative && !!display),
+        };
+      }
+
+      root.RegisterMoney = {
+        digitsOnly: digitsOnly,
+        significantDigits: significantDigits,
+        formatAmountDigits: formatAmountDigits,
+        formatAmountValue: formatAmountValue,
+        amountFromDigits: amountFromDigits,
+        nextAmountState: nextAmountState,
+      };
+    })(typeof window !== "undefined" ? window : globalThis);
+  </script>
   <script>
     (function () {
       const STORAGE_KEY = "digital-register-v1";
       const USER_KEY = "digital-register-user-v1";
       const PIN_KEY = "digital-register-pin-v1";
       const UNLOCK_SESSION_KEY = "digital-register-unlocked-v1";
+      const ENTRY_DATE_SESSION_KEY = "digital-register-entry-date-v1";
       const PBKDF2_ITERATIONS = 310000;
       const beginningInput = document.getElementById("beginning-balance");
       const runningEl = document.getElementById("running-balance");
@@ -1523,10 +1628,79 @@
         return d.getFullYear() + "-" + m + "-" + day;
       }
 
+      function isISODate(value) {
+        return /^\d{4}-\d{2}-\d{2}$/.test(String(value || ""));
+      }
+
+      function readSessionEntryDate() {
+        try {
+          const stored = sessionStorage.getItem(ENTRY_DATE_SESSION_KEY);
+          return isISODate(stored) ? stored : "";
+        } catch (e) {
+          return "";
+        }
+      }
+
+      function rememberSessionEntryDate(value) {
+        if (!isISODate(value)) return;
+        try {
+          sessionStorage.setItem(ENTRY_DATE_SESSION_KEY, value);
+        } catch (e) { /* ignore */ }
+      }
+
+      // New lines use today until the date is changed. The chosen date stays
+      // for this open session only; closing the app starts over at today.
+      function entryDateISO() {
+        return readSessionEntryDate() || todayISO();
+      }
+
       function parseMoney(value) {
         if (value === "" || value === null || value === undefined) return 0;
         const n = Number(value);
         return Number.isFinite(n) ? n : 0;
+      }
+
+      function moneyFieldValue(n, allowNegative) {
+        return RegisterMoney.formatAmountValue(n, allowNegative);
+      }
+
+      function syncMoneyField(el, allowNegative) {
+        const previous = el.dataset.moneyDigits || "";
+        const deleting = el.dataset.moneyDeleting === "1";
+        const pasted = el.dataset.moneyPaste === "1";
+        el.dataset.moneyDeleting = "0";
+        el.dataset.moneyPaste = "0";
+        const next = RegisterMoney.nextAmountState(previous, el.value, deleting, allowNegative, pasted);
+        el.dataset.moneyDigits = next.digits;
+        if (el.value !== next.display) el.value = next.display;
+        if (typeof el.setSelectionRange === "function" && document.activeElement === el) {
+          const end = el.value.length;
+          try { el.setSelectionRange(end, end); } catch (e) { /* ignore */ }
+        }
+        return next.amount;
+      }
+
+      function bindMoneyInput(el, allowNegative, onChange) {
+        if (!el || el.dataset.moneyBound === "1") return;
+        el.dataset.moneyBound = "1";
+        el.dataset.moneyDigits = RegisterMoney.significantDigits(el.value);
+        el.addEventListener("focus", function () {
+          if (typeof el.select === "function") el.select();
+        });
+        el.addEventListener("beforeinput", function (e) {
+          const type = String(e.inputType || "");
+          el.dataset.moneyDeleting = type.indexOf("delete") === 0 ? "1" : "0";
+          el.dataset.moneyPaste = type === "insertFromPaste" ? "1" : "0";
+        });
+        el.addEventListener("paste", function () {
+          el.dataset.moneyPaste = "1";
+        });
+        function handleMoneyInput() {
+          const amount = syncMoneyField(el, allowNegative);
+          if (typeof onChange === "function") onChange(amount);
+        }
+        el.addEventListener("input", handleMoneyInput);
+        el.addEventListener("change", handleMoneyInput);
       }
 
       function normalizeAuthor(value) {
@@ -1808,6 +1982,7 @@
         budgetError.textContent = "";
         budgetNameInput.value = "";
         budgetAmountInput.value = "";
+        budgetAmountInput.dataset.moneyDigits = "";
       }
 
       function openBudgetModal(mode, budgetId) {
@@ -1816,6 +1991,7 @@
         budgetError.textContent = "";
         budgetNameInput.value = "";
         budgetAmountInput.value = "";
+        budgetAmountInput.dataset.moneyDigits = "";
 
         const budget = budgetId ? findBudget(budgetId) : null;
 
@@ -1880,7 +2056,7 @@
         const txn = {
           id: uid(),
           code: "BUDGET",
-          date: todayISO(),
+          date: entryDateISO(),
           description: "Budget → " + name,
           payment: amount,
           deposit: 0,
@@ -1904,7 +2080,7 @@
         insertRegisterTxn({
           id: uid(),
           code: "BUDGET",
-          date: todayISO(),
+          date: entryDateISO(),
           description: "Budget → " + budget.name,
           payment: amount,
           deposit: 0,
@@ -1945,7 +2121,7 @@
             insertRegisterTxn({
               id: uid(),
               code: "BUDGET",
-              date: todayISO(),
+              date: entryDateISO(),
               description: "Budget ← " + name + " (unused)",
               payment: 0,
               deposit: leftover,
@@ -2358,9 +2534,12 @@
             const field = e.target.getAttribute("data-field");
             let value = e.target.value;
             if (field === "payment" || field === "deposit") {
-              value = parseMoney(value);
+              value = syncMoneyField(e.target, false);
               txn[field] = value;
               onMoneyChange();
+            } else if (field === "date") {
+              txn.date = value;
+              rememberSessionEntryDate(value);
             } else if (field === "code") {
               value = canonicalCode(value);
               if (e.target.value !== value) e.target.value = value;
@@ -2371,6 +2550,9 @@
               txn[field] = value;
             }
             schedulePersist();
+          }
+          if (el.getAttribute("data-field") === "payment" || el.getAttribute("data-field") === "deposit") {
+            bindMoneyInput(el, false);
           }
           el.addEventListener("input", onField);
           el.addEventListener("change", onField);
@@ -2387,8 +2569,12 @@
         root.querySelector('[data-field="code"]').value = txn.code;
         root.querySelector('[data-field="date"]').value = txn.date;
         root.querySelector('[data-field="description"]').value = txn.description;
-        root.querySelector('[data-field="payment"]').value = txn.payment ? String(txn.payment) : "";
-        root.querySelector('[data-field="deposit"]').value = txn.deposit ? String(txn.deposit) : "";
+        const paymentEl = root.querySelector('[data-field="payment"]');
+        const depositEl = root.querySelector('[data-field="deposit"]');
+        paymentEl.value = moneyFieldValue(txn.payment, false);
+        depositEl.value = moneyFieldValue(txn.deposit, false);
+        paymentEl.dataset.moneyDigits = RegisterMoney.significantDigits(paymentEl.value);
+        depositEl.dataset.moneyDigits = RegisterMoney.significantDigits(depositEl.value);
         syncCodeUi(root);
       }
 
@@ -2404,8 +2590,8 @@
           '<p class="code-meaning" data-code-meaning></p>' +
           '<div class="txn-field"><label>Transaction description</label><input data-field="description" type="text" enterkeyhint="next" autocomplete="off" placeholder="Payee or memo" /></div>' +
           '<div class="txn-money">' +
-          '<div class="txn-field"><label>Payment / fee / withdrawal</label><input data-field="payment" class="money" type="number" inputmode="decimal" step="0.01" enterkeyhint="done" placeholder="0.00" /></div>' +
-          '<div class="txn-field"><label>Deposit</label><input data-field="deposit" class="money" type="number" inputmode="decimal" step="0.01" enterkeyhint="done" placeholder="0.00" /></div>' +
+          '<div class="txn-field"><label>Payment / fee / withdrawal</label><input data-field="payment" class="money" type="text" inputmode="decimal" enterkeyhint="done" placeholder="0.00" autocomplete="off" /></div>' +
+          '<div class="txn-field"><label>Deposit</label><input data-field="deposit" class="money" type="text" inputmode="decimal" enterkeyhint="done" placeholder="0.00" autocomplete="off" /></div>' +
           "</div>" +
           '<div class="txn-actions">' +
           '<button type="button" class="btn-primary" data-enter>Enter</button>' +
@@ -2509,8 +2695,8 @@
           '<p class="code-meaning" data-code-meaning></p></div></td>' +
           '<td class="col-date"><input data-field="date" type="date" enterkeyhint="next" /></td>' +
           '<td class="col-desc"><input data-field="description" type="text" enterkeyhint="next" autocomplete="off" placeholder="Payee or memo" /></td>' +
-          '<td class="col-pay"><input data-field="payment" class="money" type="number" inputmode="decimal" step="0.01" enterkeyhint="done" placeholder="0.00" /></td>' +
-          '<td class="col-dep"><input data-field="deposit" class="money" type="number" inputmode="decimal" step="0.01" enterkeyhint="done" placeholder="0.00" /></td>' +
+          '<td class="col-pay"><input data-field="payment" class="money" type="text" inputmode="decimal" enterkeyhint="done" placeholder="0.00" autocomplete="off" /></td>' +
+          '<td class="col-dep"><input data-field="deposit" class="money" type="text" inputmode="decimal" enterkeyhint="done" placeholder="0.00" autocomplete="off" /></td>' +
           '<td class="col-by"><span class="txn-author" data-author></span></td>' +
           '<td class="col-act"><div class="row-actions">' +
           '<button type="button" class="btn-primary" data-enter>Enter</button>' +
@@ -2613,11 +2799,22 @@
             }
           }
         }
+        const openIdForDate = resolveEditingId();
+        if (openIdForDate) {
+          for (let i = 0; i < state.txns.length; i++) {
+            if (state.txns[i].id !== openIdForDate) continue;
+            if (isBlankDraft(state.txns[i]) && state.txns[i].date !== entryDateISO()) {
+              state.txns[i].date = entryDateISO();
+              persist(true);
+            }
+            break;
+          }
+        }
         if (resolveEditingId()) return;
         const txn = {
           id: uid(),
           code: RegisterCodes.DEFAULT_ENTRY_CODE,
-          date: todayISO(),
+          date: entryDateISO(),
           description: "",
           payment: 0,
           deposit: 0,
@@ -2633,10 +2830,10 @@
         ensureCurrentEntry();
         if (!state.budgets) state.budgets = [];
 
-        beginningInput.value =
-          state.beginning === 0 || state.beginning === ""
-            ? ""
-            : String(state.beginning);
+        if (document.activeElement !== beginningInput) {
+          beginningInput.value = moneyFieldValue(state.beginning, true);
+          beginningInput.dataset.moneyDigits = RegisterMoney.significantDigits(beginningInput.value);
+        }
 
         const bals = runningBalances();
         renderBudgets();
@@ -2752,11 +2949,12 @@
         showToast("Entry removed");
       }
 
-      beginningInput.addEventListener("input", function () {
-        state.beginning = parseMoney(beginningInput.value);
+      bindMoneyInput(beginningInput, true, function (amount) {
+        state.beginning = amount;
         updateBalancesOnly();
         schedulePersist();
       });
+      bindMoneyInput(budgetAmountInput, false);
 
       function addTxn() {
         ensureUser(function (author) {
@@ -2775,7 +2973,7 @@
           const txn = {
             id: uid(),
             code: RegisterCodes.DEFAULT_ENTRY_CODE,
-            date: todayISO(),
+            date: entryDateISO(),
             description: "",
             payment: 0,
             deposit: 0,

@@ -4,7 +4,7 @@ A mobile-friendly digital check register that runs entirely in the browser.
 
 **Columns:** No./Code · Date · Transaction description · Payment / fee / withdrawal · Deposit · Balance (running)
 
-Enter a **beginning balance**, add rows, and the balance column updates from prior amounts. Data is stored in `localStorage` and mirrored into the URL hash so you can bookmark or share a register link—handy on iPhone Safari.
+Enter a **beginning balance**, add rows, and the balance column updates from prior amounts. Amount fields place the decimal automatically: typing `1234` becomes `12.34`. The date starts at today; if you change it, new lines keep that date until the app is closed. Data is stored in `localStorage` and mirrored into the URL hash so you can bookmark or share a register link—handy on iPhone Safari.
 
 **Backup:** **Download backup** encrypts the register with a password (AES-GCM via Web Crypto) before saving a JSON file; **Restore backup** decrypts with that password. Older unencrypted backups still restore.
 
